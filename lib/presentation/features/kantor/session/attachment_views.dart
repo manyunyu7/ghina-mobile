@@ -6,10 +6,12 @@ import 'package:video_player/video_player.dart';
 
 import '../../../../di/kantor_providers.dart';
 import '../../../design_system/design_system.dart';
+import 'attach_picker.dart';
 import 'attachment_files.dart';
 import 'attachment_model.dart';
 import 'attachment_uploader.dart';
 import 'chat_model.dart' show hhmm;
+import 'image_annotation.dart';
 import '../pratinjau/pratinjau_downloads.dart';
 
 Future<void> _queueDownload(
@@ -59,10 +61,16 @@ void _toast(BuildContext context, String message, {bool ok = true}) =>
 /// right. Image/video show the thumbnail (bearer header); a tap opens the
 /// full-screen viewer; other files are a card with download/share.
 class AttachmentBubble extends StatefulWidget {
-  const AttachmentBubble({super.key, required this.item, required this.api});
+  const AttachmentBubble({
+    super.key,
+    required this.item,
+    required this.api,
+    this.onAnnotated,
+  });
 
   final KantorAttachment item;
   final KantorApi? api;
+  final ValueChanged<PickedAttachment>? onAnnotated;
 
   @override
   State<AttachmentBubble> createState() => _AttachmentBubbleState();
@@ -80,7 +88,11 @@ class _AttachmentBubbleState extends State<AttachmentBubble> {
       MaterialPageRoute<void>(
         builder: (_) => a.kind == AttachmentKind.video
             ? KantorVideoViewer(item: a, api: api)
-            : KantorImageViewer(item: a, api: api),
+            : KantorImageViewer(
+                item: a,
+                api: api,
+                onAnnotated: widget.onAnnotated,
+              ),
       ),
     );
   }
@@ -529,10 +541,16 @@ class _ViewerActionsState extends State<_ViewerActions> {
 
 /// Full-screen picture: pinch / double-tap zoom, save to gallery, share.
 class KantorImageViewer extends StatefulWidget {
-  const KantorImageViewer({super.key, required this.item, required this.api});
+  const KantorImageViewer({
+    super.key,
+    required this.item,
+    required this.api,
+    this.onAnnotated,
+  });
 
   final KantorAttachment item;
   final KantorApi api;
+  final ValueChanged<PickedAttachment>? onAnnotated;
 
   @override
   State<KantorImageViewer> createState() => _KantorImageViewerState();
@@ -563,6 +581,7 @@ class _KantorImageViewerState extends State<KantorImageViewer>
   @override
   Widget build(BuildContext context) {
     final a = widget.item;
+    final annotated = widget.onAnnotated;
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -576,6 +595,17 @@ class _KantorImageViewerState extends State<KantorImageViewer>
         ),
         actions: [_ViewerActions(item: a, api: widget.api)],
       ),
+      bottomNavigationBar: annotated == null
+          ? null
+          : ImageAnnotationAction(
+              name: a.name,
+              load: () => widget.api.bytes(a.rawPath),
+              image: NetworkImage(
+                widget.api.url(a.rawPath).toString(),
+                headers: widget.api.authHeaders,
+              ),
+              onAnnotated: annotated,
+            ),
       body: GestureDetector(
         onDoubleTapDown: (d) => _tap = d.localPosition,
         onDoubleTap: _doubleTap,

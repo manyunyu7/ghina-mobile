@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../../../di/kantor_providers.dart';
 import '../../../design_system/design_system.dart';
+import 'attach_picker.dart';
 import 'chat_model.dart';
 import 'chat_view_prefs.dart';
+import 'image_annotation.dart';
 
 Uri chatImageUrl(
   KantorApi api,
@@ -19,12 +21,18 @@ void openChatImage(
   BuildContext context,
   KantorApi api,
   String sid,
-  ChatImage img,
-) {
+  ChatImage img, {
+  ValueChanged<PickedAttachment>? onAnnotated,
+}) {
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       fullscreenDialog: true,
-      builder: (_) => ChatImageViewer(api: api, sid: sid, image: img),
+      builder: (_) => ChatImageViewer(
+        api: api,
+        sid: sid,
+        image: img,
+        onAnnotated: onAnnotated,
+      ),
     ),
   );
 }
@@ -37,6 +45,7 @@ class _Thumb extends StatefulWidget {
     required this.image,
     required this.size,
     this.fit = BoxFit.cover,
+    this.onAnnotated,
   });
 
   final KantorApi api;
@@ -44,6 +53,7 @@ class _Thumb extends StatefulWidget {
   final ChatImage image;
   final double size;
   final BoxFit fit;
+  final ValueChanged<PickedAttachment>? onAnnotated;
 
   @override
   State<_Thumb> createState() => _ThumbState();
@@ -68,7 +78,13 @@ class _ThumbState extends State<_Thumb> {
     );
     return GestureDetector(
       key: ValueKey('chat-thumb-${widget.image.path}'),
-      onTap: () => openChatImage(context, widget.api, widget.sid, widget.image),
+      onTap: () => openChatImage(
+        context,
+        widget.api,
+        widget.sid,
+        widget.image,
+        onAnnotated: widget.onAnnotated,
+      ),
       child: ClipRRect(
         borderRadius: GhinaRadii.rMd,
         child: Image.network(
@@ -134,12 +150,14 @@ class ChatImageBubble extends StatelessWidget {
     required this.sid,
     required this.image,
     required this.big,
+    this.onAnnotated,
   });
 
   final KantorApi? api;
   final String sid;
   final ChatImage image;
   final bool big;
+  final ValueChanged<PickedAttachment>? onAnnotated;
 
   @override
   Widget build(BuildContext context) {
@@ -163,6 +181,7 @@ class ChatImageBubble extends StatelessWidget {
             image: image,
             size: size,
             fit: BoxFit.contain,
+            onAnnotated: onAnnotated,
           ),
           if (image.generated)
             ConstrainedBox(
@@ -192,11 +211,13 @@ class ChatImageThumbs extends StatelessWidget {
     required this.api,
     required this.sid,
     required this.images,
+    this.onAnnotated,
   });
 
   final KantorApi? api;
   final String sid;
   final List<ChatImage> images;
+  final ValueChanged<PickedAttachment>? onAnnotated;
 
   @override
   Widget build(BuildContext context) {
@@ -208,7 +229,14 @@ class ChatImageThumbs extends StatelessWidget {
         spacing: 6,
         runSpacing: 6,
         children: [
-          for (final i in images) _Thumb(api: a, sid: sid, image: i, size: 96),
+          for (final i in images)
+            _Thumb(
+              api: a,
+              sid: sid,
+              image: i,
+              size: 96,
+              onAnnotated: onAnnotated,
+            ),
         ],
       ),
     );
@@ -222,11 +250,13 @@ class ChatImageViewer extends StatefulWidget {
     required this.api,
     required this.sid,
     required this.image,
+    this.onAnnotated,
   });
 
   final KantorApi api;
   final String sid;
   final ChatImage image;
+  final ValueChanged<PickedAttachment>? onAnnotated;
 
   @override
   State<ChatImageViewer> createState() => _ChatImageViewerState();
@@ -256,6 +286,7 @@ class _ChatImageViewerState extends State<ChatImageViewer> {
   @override
   Widget build(BuildContext context) {
     final img = widget.image;
+    final annotated = widget.onAnnotated;
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
@@ -268,6 +299,20 @@ class _ChatImageViewerState extends State<ChatImageViewer> {
           style: const TextStyle(fontSize: 15),
         ),
       ),
+      bottomNavigationBar: annotated == null
+          ? null
+          : ImageAnnotationAction(
+              name: img.name,
+              load: () => widget.api.bytes(
+                '/api/sessions/${widget.sid}/image',
+                query: {'path': img.path},
+              ),
+              image: NetworkImage(
+                chatImageUrl(widget.api, widget.sid, img).toString(),
+                headers: widget.api.authHeaders,
+              ),
+              onAnnotated: annotated,
+            ),
       body: GestureDetector(
         onDoubleTapDown: (d) => _tap = d.localPosition,
         onDoubleTap: _doubleTap,

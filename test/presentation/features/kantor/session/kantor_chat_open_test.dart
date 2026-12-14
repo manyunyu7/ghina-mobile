@@ -1,13 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghina/di/kantor_providers.dart';
 import 'package:ghina/presentation/design_system/design_system.dart';
+import 'package:ghina/presentation/features/kantor/session/attachment_uploader.dart';
+import 'package:ghina/presentation/features/kantor/session/attachment_uploads.dart';
 import 'package:ghina/presentation/features/kantor/session/chat_context.dart';
 import 'package:ghina/presentation/features/kantor/session/chat_tab.dart';
 import 'package:ghina/presentation/features/kantor/session/kantor_feed.dart';
@@ -250,6 +255,14 @@ void main() {
     var hasOpen = true;
     var beforeReset = false;
     Completer<void>? holdBefore;
+    var withImage = false;
+    final uploaded = <int>[];
+    Map<String, dynamic>? uploadOpen;
+    Map<String, dynamic>? delivery;
+    final picture = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAIAAAABgCAIAAABaGO0eAAAAw0lEQVR4nO3RQQkAMAzAwPq3uc+YisnoIwcRELh592ixWT+IBwBAOwAA2gEA0A4AgHYAALQDAKAdAADtAABoBwBAOwAA2gEA0A4AgHYAALQDAKAdAADtAABoBwBAOwAA2gEA0A4AgHYAALQDAKAdAADtAABoBwBAOwAA2gEA0A4AgHYAALQDAKAdAADtAABoBwBAOwAA2gEA0A4AgHYAALQDAKAdAADtAABoBwBAOwAA2gEA0A4AgHYAALQDAKAdAADtPpqc95A4D6CcAAAAAElFTkSuQmCC',
+    );
+    const image = {'id': 'img1', 'name': 'Layar.png', 'mime': 'image/png'};
 
     setUp(() async {
       hits.clear();
@@ -257,6 +270,10 @@ void main() {
       hasOpen = true;
       beforeReset = false;
       holdBefore = null;
+      withImage = false;
+      uploaded.clear();
+      uploadOpen = null;
+      delivery = null;
       SharedPreferences.setMockInitialValues({});
       FlutterSecureStorage.setMockInitialValues({});
       HttpOverrides.global = null;
@@ -270,7 +287,7 @@ void main() {
         Object body = {};
         var code = 200;
         final tail = {
-          'items': _seq(60, 100),
+          'items': withImage ? [] : _seq(60, 100),
           'cursor': 'c1',
           'reset': true,
           'size': 100,
@@ -280,7 +297,11 @@ void main() {
         };
         if (name == 'open') {
           if (hasOpen) {
-            body = {'transcript': tail, 'attachments': [], 'session': null};
+            body = {
+              'transcript': tail,
+              'attachments': withImage ? [image] : [],
+              'session': null,
+            };
           } else {
             code = 404;
             body = {'error': 'not found'};
@@ -309,7 +330,34 @@ void main() {
                   };
           }
         } else if (name == 'attachments') {
-          body = [];
+          body = withImage ? [image] : [];
+        } else if (withImage && (name == 'raw' || name == 'thumb')) {
+          req.response
+            ..headers.contentType = ContentType('image', 'png')
+            ..add(picture);
+          await req.response.close();
+          return;
+        } else if (withImage && name == 'uploads') {
+          uploadOpen =
+              jsonDecode(await utf8.decoder.bind(req).join())
+                  as Map<String, dynamic>;
+          body = {'id': 'u1', 'offset': 0, 'chunk': 1 << 20};
+        } else if (withImage && name == 'u1') {
+          if (req.method == 'PUT') {
+            await for (final chunk in req) {
+              uploaded.addAll(chunk);
+            }
+          }
+          body = {
+            'offset': uploaded.length,
+            'done': true,
+            'attachment': {'id': 'anotasi1'},
+          };
+        } else if (withImage && name == 'deliver') {
+          delivery =
+              jsonDecode(await utf8.decoder.bind(req).join())
+                  as Map<String, dynamic>;
+          body = {'delivered': true};
         }
         req.response
           ..statusCode = code
@@ -401,6 +449,170 @@ void main() {
       expect(kantorChatTimings[key]!.first.items, 40);
       expect(kantorChatTimings[key]!.first.network, isNotNull);
       expect(kantorChatTimings[key]!.first.shown, isNotNull);
+      await end(t);
+    });
+
+    testWidgets('a marked chat attachment sends as a PNG with the draft text', (
+      t,
+    ) async {
+      withImage = true;
+      final dir = Directory.systemTemp.createTempSync('ravel-annotation-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(pathProvider, (_) async => dir.path);
+      addTearDown(() => messenger.setMockMethodCallHandler(pathProvider, null));
+      final c = ProviderContainer(
+        overrides: [
+          kantorApiProvider.overrideWith((ref) => KantorApi(config)),
+          kantorEventsProvider.overrideWith((ref) => const Stream.empty()),
+          kantorOutboxDirProvider.overrideWithValue(Future.value(dir)),
+          kantorUploaderProvider.overrideWithValue(
+            KantorUploader(
+              Dio(
+                BaseOptions(
+                  baseUrl: config.baseUrl,
+                  headers: {'Authorization': 'Bearer ${config.token}'},
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(c.dispose);
+      await pumpChat(t, container: c);
+      final attachment = find.byKey(const ValueKey('att-img1'));
+      await _until(t, () => attachment.evaluate().isNotEmpty);
+      await t.tap(attachment);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Anotasi'));
+      final canvas = find.byKey(const ValueKey('annotation-canvas'));
+      await _until(t, () => canvas.evaluate().isNotEmpty);
+      await t.pump(const Duration(milliseconds: 300));
+
+      final area = t.getRect(canvas);
+      Offset point(double x, double y) =>
+          area.topLeft + Offset(area.width * x, area.height * y);
+      // Two fingers zoom with the pen selected, and leave no mark behind.
+      final one = await t.startGesture(point(.4, .5), pointer: 71);
+      await one.moveBy(const Offset(-4, 0));
+      final two = await t.startGesture(point(.6, .5), pointer: 72);
+      await one.moveBy(Offset(-area.width * .15, 0));
+      await two.moveBy(Offset(area.width * .15, 0));
+      await t.pump();
+      await one.up();
+      await two.up();
+      await t.pump();
+      expect(t.getRect(canvas).width, greaterThan(area.width * 1.5));
+      expect(
+        t
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, Icons.undo_rounded),
+            )
+            .onPressed,
+        isNull,
+        reason: 'A pinch is not a stroke.',
+      );
+      await t.tap(find.byIcon(Icons.fit_screen_outlined));
+      await t.pump();
+      expect(t.getRect(canvas), area);
+
+      await t.dragFrom(point(.15, .2), Offset(area.width * .25, 0));
+      await t.pump();
+      await t.tap(find.byTooltip('Urungkan'));
+      await t.pump();
+      expect(
+        t
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Tambahkan ke chat'),
+            )
+            .onPressed,
+        isNull,
+      );
+      await t.tap(find.byTooltip('Ulangi'));
+      await t.pump();
+      await t.tap(find.text('Lingkaran'));
+      await t.tap(find.byTooltip('Biru'));
+      await t.pump();
+      await t.dragFrom(
+        point(.45, .4),
+        Offset(area.width * .35, area.height * .35),
+      );
+      await t.pump();
+      await t.tap(find.text('Panah'));
+      await t.pump();
+      await t.dragFrom(
+        point(.7, .15),
+        Offset(area.width * .12, area.height * .15),
+      );
+      await t.pump();
+      await t.tap(find.text('Teks'));
+      await t.pump();
+      final textArea = t.getRect(canvas);
+      await t.tapAt(
+        textArea.topLeft + Offset(textArea.width * .15, textArea.height * .85),
+      );
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), 'Cek');
+      await t.tap(find.text('Pasang'));
+      await t.pumpAndSettle();
+      expect(
+        find.text('Cek'),
+        findsNothing,
+        reason: 'The text is on the canvas.',
+      );
+      await t.tap(find.text('Tambahkan ke chat'));
+      await _until(
+        t,
+        () => find.text('Layar-anotasi.png').evaluate().isNotEmpty,
+      );
+      await t.pumpAndSettle();
+      expect(find.text('1 file · tulis konteksnya lalu Kirim'), findsOneWidget);
+      expect(uploadOpen, isNull);
+
+      // The tray image opens the same editor, and cancelling keeps the draft.
+      await t.tap(find.byKey(const ValueKey('tray-open-f0')));
+      await _until(t, () => canvas.evaluate().isNotEmpty);
+      await t.tap(find.byType(CloseButton));
+      await t.pumpAndSettle();
+      expect(find.text('Layar-anotasi.png'), findsOneWidget);
+      final field = find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.hintText ?? '').startsWith('Pesan '),
+      );
+      await t.enterText(field, 'Cek lingkaran biru.');
+      await t.tap(find.byTooltip('Kirim'));
+      await _until(t, () => delivery != null);
+      expect(uploadOpen, containsPair('name', 'Layar-anotasi.png'));
+      expect(uploadOpen, containsPair('mime', 'image/png'));
+      expect(uploadOpen, containsPair('defer', true));
+      expect(delivery, {
+        'ids': ['anotasi1'],
+        'text': 'Cek lingkaran biru.',
+      });
+      final decoded = await t.runAsync(() async {
+        final codec = await ui.instantiateImageCodec(
+          Uint8List.fromList(uploaded),
+        );
+        final image = (await codec.getNextFrame()).image;
+        final pixels = await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        );
+        final result = (
+          image.width,
+          image.height,
+          pixels!.getUint32((19 * image.width + 40) * 4),
+        );
+        image.dispose();
+        codec.dispose();
+        return result;
+      });
+      expect(decoded, (128, 96, 0xff3b30ff));
+      await _settle(t);
+      await t.pump(const Duration(seconds: 2));
+      await _settle(t);
       await end(t);
     });
 

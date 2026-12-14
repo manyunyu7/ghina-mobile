@@ -24,10 +24,12 @@ class AttachmentTray extends StatelessWidget {
     super.key,
     required this.items,
     required this.onRemove,
+    this.onOpen,
   });
 
   final List<StagedFile> items;
   final void Function(StagedFile item) onRemove;
+  final ValueChanged<StagedFile>? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -56,8 +58,17 @@ class AttachmentTray extends StatelessWidget {
               padding: const EdgeInsets.only(top: 6, right: GhinaSpace.md),
               itemCount: items.length,
               separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (_, i) =>
-                  _TrayItem(item: items[i], onRemove: () => onRemove(items[i])),
+              itemBuilder: (_, i) {
+                final item = items[i];
+                final open = onOpen;
+                return _TrayItem(
+                  item: item,
+                  onRemove: () => onRemove(item),
+                  onOpen: open == null || !item.file.mime.startsWith('image/')
+                      ? null
+                      : () => open(item),
+                );
+              },
             ),
           ),
         ],
@@ -67,10 +78,11 @@ class AttachmentTray extends StatelessWidget {
 }
 
 class _TrayItem extends StatelessWidget {
-  const _TrayItem({required this.item, required this.onRemove});
+  const _TrayItem({required this.item, required this.onRemove, this.onOpen});
 
   final StagedFile item;
   final VoidCallback onRemove;
+  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -114,7 +126,17 @@ class _TrayItem extends StatelessWidget {
                   borderRadius: GhinaRadii.rMd,
                   border: Border.all(color: g.border, width: 2),
                 ),
-                child: face,
+                child: onOpen == null
+                    ? face
+                    : Semantics(
+                        label: 'Anotasi $name',
+                        button: true,
+                        child: InkWell(
+                          key: ValueKey('tray-open-${item.key}'),
+                          onTap: onOpen,
+                          child: SizedBox.expand(child: face),
+                        ),
+                      ),
               ),
               const SizedBox(height: 2),
               Text(

@@ -28,6 +28,7 @@ import '../pratinjau/pratinjau_chat_bubble.dart';
 import 'chat_dictation.dart';
 import 'chat_context.dart';
 import 'chat_images.dart';
+import 'image_annotation.dart';
 import 'chat_stream.dart';
 import 'chat_subagents.dart';
 import 'chat_model.dart';
@@ -818,6 +819,25 @@ class _KantorChatTabState extends ConsumerState<KantorChatTab>
     HapticFeedback.selectionClick();
   }
 
+  void _stageAnnotation(PickedAttachment file) {
+    if (_canAttach) _stage([file]);
+  }
+
+  Future<void> _annotateDraft(StagedFile draft) async {
+    final annotated = await editKantorImage(
+      context,
+      name: draft.file.name,
+      load: draft.file.file.readAsBytes,
+    );
+    if (!_canAttach || annotated == null || !_staged.contains(draft)) return;
+    setState(
+      () => _staged = [
+        for (final item in _staged)
+          item == draft ? StagedFile(item.key, annotated) : item,
+      ],
+    );
+  }
+
   void _unstage(StagedFile f) => setState(
     () => _staged = [
       for (final x in _staged)
@@ -1071,7 +1091,11 @@ class _KantorChatTabState extends ConsumerState<KantorChatTab>
                       ),
                     // Dikte: pop-up with the live transcript
                     // (chat_dictation_sheet.dart), no bar above the composer.
-                    AttachmentTray(items: _staged, onRemove: _unstage),
+                    AttachmentTray(
+                      items: _staged,
+                      onRemove: _unstage,
+                      onOpen: _canAttach ? _annotateDraft : null,
+                    ),
                     if (view.messenger)
                       _messengerComposer(view, can, dictating, table)
                     else
@@ -1600,6 +1624,7 @@ class _KantorChatTabState extends ConsumerState<KantorChatTab>
               key: ValueKey('a${e.item.id}'),
               item: e.item,
               api: api,
+              onAnnotated: _canAttach ? _stageAnnotation : null,
             ),
             UploadEntry() => _uploadRow(e.localId, outbox),
             PratinjauEntry() => PratinjauChatBubble(
@@ -1613,6 +1638,7 @@ class _KantorChatTabState extends ConsumerState<KantorChatTab>
               sid: widget.sid,
               image: e.image,
               big: view.bigImages,
+              onAnnotated: _canAttach ? _stageAnnotation : null,
             ),
             ToolsEntry() => _Backed(
               on: view.hasWall,
@@ -1643,13 +1669,22 @@ class _KantorChatTabState extends ConsumerState<KantorChatTab>
                                         )
                                       : null);
                               if (img != null) {
-                                openChatImage(context, api, widget.sid, img);
+                                openChatImage(
+                                  context,
+                                  api,
+                                  widget.sid,
+                                  img,
+                                  onAnnotated: _canAttach
+                                      ? _stageAnnotation
+                                      : null,
+                                );
                               }
                             },
                     ),
                   ChatImageThumbs(
                     api: api,
                     sid: widget.sid,
+                    onAnnotated: _canAttach ? _stageAnnotation : null,
                     // Messenger look: pictures the agent only looked at stay
                     // behind the folded tool line (open it to see them).
                     images: view.messenger && view.tools == ChatToolMode.compact
