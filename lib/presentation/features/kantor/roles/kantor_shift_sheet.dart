@@ -6,6 +6,7 @@ import '../../../../di/kantor_providers.dart';
 import '../../../design_system/design_system.dart';
 import '../codex/kantor_codex.dart';
 import 'kantor_role.dart';
+import 'kantor_shift_room.dart';
 import 'kantor_ui.dart';
 
 /// Permission modes a shift can start with (`''` = office default).
@@ -60,6 +61,7 @@ class _KantorShiftFormState extends ConsumerState<KantorShiftForm> {
   late KantorEngineSel _eng = KantorEngineSel.initial(widget.role.look);
   bool _worktree = true;
   bool _busy = false;
+  KantorShiftRoom? _room;
 
   @override
   void initState() {
@@ -108,10 +110,17 @@ class _KantorShiftFormState extends ConsumerState<KantorShiftForm> {
       if (_card.isNotEmpty) 'cardId': _card,
       if (widget.liveSessions > 0 && _worktree) 'worktree': true,
       ..._eng.body(widget.role.look),
+      ...kantorShiftRoomBody(_room, widget.role.room),
     };
     setState(() => _busy = true);
     String? sid;
     final ok = await kantorGuard(context, () async {
+      await kantorApplyShiftRoom(
+        _room,
+        widget.role.room,
+        api.patch,
+        '/api/offices/${Uri.encodeComponent(widget.officeId)}/roles/${Uri.encodeComponent(widget.role.id)}',
+      );
       final r = await api.post(
         '/api/offices/${Uri.encodeComponent(widget.officeId)}/roles/${Uri.encodeComponent(widget.role.id)}/start',
         body,
@@ -150,6 +159,14 @@ class _KantorShiftFormState extends ConsumerState<KantorShiftForm> {
             onChanged: (v) => setState(() => _worktree = v),
           ),
         ],
+        KantorShiftRoomField(
+          rooms:
+              ref.watch(kantorOfficeProvider(widget.officeId)).value?.rooms ??
+              const [],
+          home: widget.role.room,
+          onChanged: (v) => setState(() => _room = v),
+        ),
+        const SizedBox(height: GhinaSpace.md),
         ChunkyTextField(
           controller: _task,
           label: 'Tugas pertama (opsional)',

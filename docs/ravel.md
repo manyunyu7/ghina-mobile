@@ -23,6 +23,7 @@ APK: `build/app/outputs/flutter-apk/app-ravel-release.apk`.
 Versi 1.11.2 (47): unduhan pratinjau background, progres dan hasil tersimpan.
 Versi 1.11.3 (48): tombol unduh dan bar progres terlihat langsung di tab Pratinjau kantor/agen.
 Versi 1.11.4 (49): Download lampiran chat dan pratinjau disatukan ke Download/Ravel; tombol Download berlabel jelas.
+Versi 1.11.6 (51): pilih ruangan saat Mulai shift (hanya shift itu, atau jadikan ruangan tetap role).
 Lihat [alur unduhan dan pengujiannya](ravel-downloads.md).
 
 ## Manifest

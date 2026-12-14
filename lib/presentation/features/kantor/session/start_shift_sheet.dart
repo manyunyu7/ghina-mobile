@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../design_system/design_system.dart';
 import '../codex/kantor_codex.dart';
+import '../roles/kantor_role.dart';
+import '../roles/kantor_shift_room.dart';
 import 'kantor_actions.dart';
 import 'kantor_feed.dart';
 
@@ -40,6 +42,9 @@ class _ShiftFormState extends State<_ShiftForm> {
   late KantorEngineSel _eng = KantorEngineSel.initial(widget.role);
   bool _busy = false;
   String? _error;
+  KantorShiftRoom? _room;
+
+  String get _home => '${widget.role['room'] ?? ''}';
 
   @override
   void dispose() {
@@ -53,11 +58,23 @@ class _ShiftFormState extends State<_ShiftForm> {
       _error = null;
     });
     try {
+      final api = widget.actions?.api;
+      if (api != null) {
+        await kantorApplyShiftRoom(
+          _room,
+          _home,
+          api.patch,
+          '/api/offices/${Uri.encodeComponent(widget.feed.officeId)}/roles/${Uri.encodeComponent('${widget.role['id']}')}',
+        );
+      }
       final sid = await widget.actions?.startShift(
         widget.feed.officeId,
         '${widget.role['id']}',
         task: _task.text,
-        extra: _eng.body(widget.role),
+        extra: {
+          ..._eng.body(widget.role),
+          ...kantorShiftRoomBody(_room, _home),
+        },
       );
       if (mounted) Navigator.of(context).pop(sid);
     } catch (e) {
@@ -82,6 +99,12 @@ class _ShiftFormState extends State<_ShiftForm> {
           Text(
             '${widget.role['title'] ?? ''} - ${kantorSessionModelText(widget.role, widget.role)}',
             style: GhinaType.bodyS.copyWith(color: g.textSecondary),
+          ),
+          GhinaSpace.gapMd,
+          KantorShiftRoomField(
+            rooms: [for (final r in widget.feed.rooms) KantorRoom.fromJson(r)],
+            home: _home,
+            onChanged: (v) => setState(() => _room = v),
           ),
           GhinaSpace.gapMd,
           ChunkyTextField(
