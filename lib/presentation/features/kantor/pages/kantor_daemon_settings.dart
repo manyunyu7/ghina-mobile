@@ -26,6 +26,8 @@ class _KantorDaemonSettingsState extends ConsumerState<KantorDaemonSettings> {
   String _perm = '';
   bool _loaded = false;
   bool _saving = false;
+  bool _restarting = false;
+  bool _dimming = false;
   String? _message;
   bool _ok = true;
 
@@ -68,6 +70,116 @@ class _KantorDaemonSettingsState extends ConsumerState<KantorDaemonSettings> {
       });
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  void _say(bool ok, String msg) {
+    if (!mounted) return;
+    setState(() {
+      _ok = ok;
+      _message = msg;
+    });
+  }
+
+  /// Like `restartKantor()` in web/js/settings.js: `GET /api/daemon`, confirm
+  /// (warning about running meetings), `POST /api/daemon/restart`, then poll
+  /// until a new pid answers. Agent shifts in tmux keep running.
+  Future<void> _restart() async {
+    final api = ref.read(kantorApiProvider);
+    if (api == null) return;
+    Map d;
+    try {
+      d = await api.get('/api/daemon') as Map;
+    } on KantorException catch (e) {
+      _say(false, e.message);
+      return;
+    }
+    if (d['launchd'] != true) {
+      _say(
+        false,
+        'Kantor tidak jalan lewat launchd, jadi tidak akan menyala sendiri. '
+        'Mulai ulang manual di Mac dengan node bin/kantor.js start.',
+      );
+      return;
+    }
+    final meetings = [
+      for (final m in d['meetings'] as List? ?? const [])
+        '${m is Map ? m['office'] ?? '' : m}',
+    ];
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Restart kantor?'),
+        content: Text(
+          'Daemon dimulai ulang, biasanya 10–20 detik. Shift agen di tmux '
+          'tetap jalan. Database dicadangkan dulu.'
+          '${meetings.isEmpty ? '' : '\n\n${meetings.length} rapat sedang berjalan akan terputus (${meetings.join(', ')}). Nanti bisa dilanjutkan dari giliran terakhir.'}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Batal'),
+          ),
+          TextButton(
+            key: const ValueKey('daemon-restart-confirm'),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Restart'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      _restarting = true;
+      _message = null;
+    });
+    try {
+      await api.post('/api/daemon/restart', {'force': meetings.isNotEmpty});
+      final until = DateTime.now().add(const Duration(seconds: 60));
+      while (DateTime.now().isBefore(until)) {
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        if (!mounted) return;
+        try {
+          final n = await api.get('/api/daemon');
+          if (n is Map && n['pid'] != d['pid']) {
+            ref.invalidate(kantorStateProvider);
+            _say(true, 'Kantor sudah jalan lagi.');
+            return;
+          }
+        } catch (_) {
+          // daemon masih menyala ulang
+        }
+      }
+      _say(false, 'Kantor belum menjawab setelah 60 detik. Cek di Mac.');
+    } on KantorException catch (e) {
+      _say(false, e.message);
+    } finally {
+      if (mounted) setState(() => _restarting = false);
+    }
+  }
+
+  /// Turns the Mac's display off (`pmset displaysleepnow`). The Mac itself
+  /// stays awake, so shifts and the daemon keep running.
+  Future<void> _displayOff() async {
+    final api = ref.read(kantorApiProvider);
+    if (api == null) return;
+    setState(() {
+      _dimming = true;
+      _message = null;
+    });
+    try {
+      await api.post('/api/daemon/display-off');
+      _say(true, 'Layar Mac dimatikan. Mac tetap menyala, shift jalan terus.');
+    } on KantorException catch (e) {
+      _say(
+        false,
+        e.kind == KantorFailure.notFound
+            ? 'Kantor di Mac belum mendukung ini. Restart kantor dulu.'
+            : e.message,
+      );
+    } finally {
+      if (mounted) setState(() => _dimming = false);
     }
   }
 
@@ -137,6 +249,36 @@ class _KantorDaemonSettingsState extends ConsumerState<KantorDaemonSettings> {
                   notify['enabled'] == false ? 'Mati' : 'Belum diatur',
                 ),
             ],
+          ),
+        ),
+        const SizedBox(height: GhinaSpace.md),
+        ChunkyButton(
+          key: const ValueKey('daemon-restart'),
+          label: _restarting ? 'Menyala ulang…' : 'Restart kantor',
+          variant: ChunkyButtonVariant.outline,
+          loading: _restarting,
+          onPressed: _restarting || _saving ? null : _restart,
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: GhinaSpace.xs),
+          child: Text(
+            'Mulai ulang daemon kalau tampilan macet. Shift agen di tmux tetap jalan.',
+            style: GhinaType.caption.copyWith(color: g.textSecondary),
+          ),
+        ),
+        const SizedBox(height: GhinaSpace.md),
+        ChunkyButton(
+          key: const ValueKey('daemon-display-off'),
+          label: _dimming ? 'Mematikan layar…' : 'Matikan layar Mac',
+          variant: ChunkyButtonVariant.outline,
+          loading: _dimming,
+          onPressed: _dimming || _restarting ? null : _displayOff,
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: GhinaSpace.xs),
+          child: Text(
+            'Hanya layarnya yang padam, Mac tidak sleep. Shift agen dan kantor tetap jalan.',
+            style: GhinaType.caption.copyWith(color: g.textSecondary),
           ),
         ),
         const SectionHeader(title: 'Persetujuan izin'),
